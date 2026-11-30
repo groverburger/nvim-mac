@@ -10,6 +10,8 @@ A tiny native macOS app that runs terminal Neovim (`nvim`) in its own window.
   listens on a private socket (`nvim --listen`) and files are opened with `:drop`.
 - **File → Open…** opens files in a new window
 - ⌘+ / ⌘- / ⌘0 change font size; **View → Font…** picks any font (an installed Nerd Font is used by default)
+- Trackpad scrolling tracks your fingers 1:1, one line at a time. The app sets Neovim's `mousescroll` to
+  `ver:1` after your config loads, and a mouse-wheel notch still scrolls your configured `ver:` amount
 - Option acts as Meta, truecolor, mouse support
 
 Uses your login shell to find `nvim`, so your normal `PATH` and config apply.

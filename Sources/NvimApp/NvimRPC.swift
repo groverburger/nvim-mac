@@ -14,11 +14,32 @@ enum NvimRPC {
         for _ in 0..<50 {
             if let fd = connect(to: socketPath) {
                 defer { close(fd) }
-                return request(fd: fd, method: "nvim_exec_lua", code: openFilesLua, args: paths)
+                return request(fd: fd, method: "nvim_exec_lua") { msg in
+                    msg.array(2); msg.string(openFilesLua)
+                    msg.array(paths.count); paths.forEach { msg.string($0) }
+                } != nil
             }
             usleep(100_000)
         }
         return false
+    }
+
+    /// Evaluates a Vimscript expression that yields a small integer. Call off the main thread.
+    static func evalInt(_ expr: String, socketPath: String) -> Int? {
+        guard let fd = connect(to: socketPath) else { return nil }
+        defer { close(fd) }
+        guard let reply = request(fd: fd, method: "nvim_eval", params: { msg in
+            msg.array(1); msg.string(expr)
+        }) else { return nil }
+        // Expect [1, msgid, nil, <int>]
+        guard reply.count >= 5, reply[0] == 0x94, reply[1] == 0x01, reply[3] == 0xC0 else { return nil }
+        switch reply[4] {
+        case 0x00...0x7F: return Int(reply[4])
+        case 0xE0...0xFF: return Int(Int8(bitPattern: reply[4]))
+        case 0xCC where reply.count >= 6: return Int(reply[5])
+        case 0xD0 where reply.count >= 6: return Int(Int8(bitPattern: reply[5]))
+        default: return nil
+        }
     }
 
     private static func connect(to path: String) -> Int32? {
@@ -44,24 +65,23 @@ enum NvimRPC {
         return fd
     }
 
-    /// Writes `[0, msgid, method, [code, [args…]]]` and waits for the reply so Neovim handles the
-    /// request before the connection closes. A slow reply (e.g. Neovim is showing a prompt) still
-    /// counts as delivered.
-    private static func request(fd: Int32, method: String, code: String, args: [String]) -> Bool {
+    /// Writes `[0, msgid, method, params]` and waits for the reply so Neovim handles the request
+    /// before the connection closes. Returns the raw reply, which is empty if it was slow (e.g.
+    /// Neovim is showing a prompt) — the request still counts as delivered. Nil if sending failed.
+    private static func request(fd: Int32, method: String, params: (inout MsgPack) -> Void) -> [UInt8]? {
         var msg = MsgPack()
         msg.array(4); msg.uint(0); msg.uint(1); msg.string(method)
-        msg.array(2); msg.string(code)
-        msg.array(args.count); args.forEach { msg.string($0) }
+        params(&msg)
 
         var offset = 0
         while offset < msg.bytes.count {
             let n = msg.bytes[offset...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-            guard n > 0 else { return false }
+            guard n > 0 else { return nil }
             offset += n
         }
         var reply = [UInt8](repeating: 0, count: 512)
-        _ = read(fd, &reply, reply.count)
-        return true
+        let n = read(fd, &reply, reply.count)
+        return n > 0 ? Array(reply[..<n]) : []
     }
 }
 

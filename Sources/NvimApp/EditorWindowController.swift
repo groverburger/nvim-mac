@@ -93,6 +93,18 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
     private let socketPath: String
     private static var windowCount = 0
 
+    /// Lines per classic mouse-wheel notch: the user's own `mousescroll` "ver:" value, read
+    /// from Neovim once its config has loaded (see `scrollSetup`).
+    private var linesPerWheelNotch = 3
+    private var wheelMonitor: Any?
+
+    /// Runs after the user's config. Neovim then scrolls one line per wheel event so trackpad
+    /// scrolling tracks the fingers 1:1; the user's chosen step is kept for mouse-wheel notches.
+    private static let scrollSetup = """
+    lua local v = vim.o.mousescroll; vim.g.nvimapp_wheel_lines = tonumber(v:match('ver:(%d+)')) or 3; \
+    vim.o.mousescroll = 'ver:1,hor:' .. (v:match('hor:(%d+)') or '6')
+    """
+
     private var chromeColor = defaultBackground
 
     init(files: [URL]) {
@@ -133,12 +145,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         )
 
         launchNeovim(files: files)
+        installWheelMonitor()
+        fetchWheelStep()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+    }
 
     // MARK: Setup
 
@@ -185,7 +202,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
 
         let script = """
         PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-        command -v nvim >/dev/null 2>&1 && exec nvim --listen "$NVIMAPP_SOCKET" "$@"
+        command -v nvim >/dev/null 2>&1 && exec nvim --listen "$NVIMAPP_SOCKET" -c "$NVIMAPP_SCROLL_SETUP" "$@"
         printf '\\n  Neovim (nvim) was not found on your PATH.\\n\\n  Install it with:  brew install neovim\\n\\n  Press Return to close.'
         read _
         """
@@ -195,6 +212,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "NvimApp"
         env["NVIMAPP_SOCKET"] = socketPath
+        env["NVIMAPP_SCROLL_SETUP"] = Self.scrollSetup
         unlink(socketPath)
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         let envList = env.map { "\($0.key)=\($0.value)" }
@@ -215,6 +233,33 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
             execName: "-\(shellName)",
             currentDirectory: workingDirectory
         )
+    }
+
+    // MARK: Scrolling
+
+    /// Trackpads send precise pixel deltas, which the terminal converts to one wheel event per
+    /// line of finger travel. Classic mouse wheels send whole notches; repeat those so a notch
+    /// still scrolls the user's configured number of lines.
+    private func installWheelMonitor() {
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window, !event.hasPreciseScrollingDeltas,
+                  self.linesPerWheelNotch > 1 else { return event }
+            for _ in 0..<self.linesPerWheelNotch { self.terminal.scrollWheel(with: event) }
+            return nil
+        }
+    }
+
+    private func fetchWheelStep() {
+        let socket = socketPath
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            for _ in 0..<100 {  // Neovim may still be starting; give it up to ~10s.
+                if let lines = NvimRPC.evalInt("get(g:, 'nvimapp_wheel_lines', -1)", socketPath: socket), lines > 0 {
+                    DispatchQueue.main.async { self?.linesPerWheelNotch = lines }
+                    return
+                }
+                usleep(100_000)
+            }
+        }
     }
 
     // MARK: Opening files
