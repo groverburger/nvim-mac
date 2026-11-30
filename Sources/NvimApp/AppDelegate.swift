@@ -2,6 +2,8 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controllers: [EditorWindowController] = []
+    /// The editor window the user most recently worked in; files opened from Finder go here.
+    private weak var lastActive: EditorWindowController?
     /// True while a quit is waiting for each Neovim to exit (after returning .terminateLater).
     private var terminationPending = false
 
@@ -20,9 +22,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
 
+    /// Files opened from Finder (double-click, Open With, Dock drop) become buffers in the
+    /// current editor window, or a new window if there is none.
     func application(_ sender: NSApplication, open urls: [URL]) {
-        openWindow(files: urls)
+        if let target = activeEditor() {
+            target.openFiles(urls)
+        } else {
+            openWindow(files: urls)
+        }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func activeEditor() -> EditorWindowController? {
+        if let key = NSApp.keyWindow?.windowController as? EditorWindowController, !key.hasExited {
+            return key
+        }
+        if let last = lastActive, !last.hasExited { return last }
+        return controllers.last { !$0.hasExited }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -55,6 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onQuitCancelled = { [weak self] in
             self?.finishPendingTermination(false)
+        }
+        controller.onBecameActive = { [weak self] active in
+            self?.lastActive = active
+        }
+        controller.onOpenFailed = { [weak self] urls in
+            self?.openWindow(files: urls)
         }
         controllers.append(controller)
 

@@ -46,6 +46,36 @@ final class TitlebarDragView: NSView {
     }
 }
 
+/// The window's content view; accepts files dragged in from Finder.
+final class FileDropView: NSView {
+    var onDropFiles: (([URL]) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(sender).isEmpty ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = fileURLs(sender)
+        guard !urls.isEmpty else { return false }
+        onDropFiles?(urls)
+        return true
+    }
+}
+
 /// One window hosting one Neovim process.
 final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalProcessTerminalViewDelegate {
     private let terminal: NvimTerminalView
@@ -54,6 +84,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
     /// Called when the user answers Neovim's quit prompt and Neovim keeps running (e.g. Cancel).
     var onQuitCancelled: (() -> Void)?
     private var quitRequested = false
+    /// Called when this window becomes the active editor (target for opened files).
+    var onBecameActive: ((EditorWindowController) -> Void)?
+    /// Called when files could not be handed to this window's Neovim, so they open elsewhere.
+    var onOpenFailed: (([URL]) -> Void)?
+
+    /// Neovim listens here so the app can open files in it as buffers.
+    private let socketPath: String
+    private static var windowCount = 0
 
     private var chromeColor = defaultBackground
 
@@ -72,8 +110,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         window.title = files.first?.lastPathComponent ?? "Neovim"
         if files.count == 1 { window.representedURL = files[0] }
 
-        terminal = NvimTerminalView(frame: window.contentView!.bounds)
+        let dropView = FileDropView(frame: window.contentView!.bounds)
+        window.contentView = dropView
+
+        Self.windowCount += 1
+        socketPath = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("nvimapp-\(getpid())-\(Self.windowCount).sock")
+
+        terminal = NvimTerminalView(frame: dropView.bounds)
         super.init(window: window)
+        dropView.onDropFiles = { [weak self] urls in self?.openFiles(urls) }
 
         window.delegate = self
         setUpTerminal(in: window)
@@ -139,7 +185,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
 
         let script = """
         PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-        command -v nvim >/dev/null 2>&1 && exec nvim "$@"
+        command -v nvim >/dev/null 2>&1 && exec nvim --listen "$NVIMAPP_SOCKET" "$@"
         printf '\\n  Neovim (nvim) was not found on your PATH.\\n\\n  Install it with:  brew install neovim\\n\\n  Press Return to close.'
         read _
         """
@@ -148,6 +194,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "NvimApp"
+        env["NVIMAPP_SOCKET"] = socketPath
+        unlink(socketPath)
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         let envList = env.map { "\($0.key)=\($0.value)" }
 
@@ -167,6 +215,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
             execName: "-\(shellName)",
             currentDirectory: workingDirectory
         )
+    }
+
+    // MARK: Opening files
+
+    /// Open files as buffers in this window's Neovim and bring the window forward.
+    func openFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard !hasExited else { onOpenFailed?(urls); return }
+        window?.makeKeyAndOrderFront(nil)
+        let socket = socketPath
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let delivered = NvimRPC.openFiles(urls.map(\.path), socketPath: socket)
+            if !delivered {
+                DispatchQueue.main.async { self?.onOpenFailed?(urls) }
+            }
+        }
     }
 
     // MARK: Chrome color
@@ -236,11 +300,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
 
     func windowWillClose(_ notification: Notification) {
         if !hasExited { terminal.terminate() }
+        unlink(socketPath)
         onClose?(self)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         window?.makeFirstResponder(terminal)
+        onBecameActive?(self)
     }
 
     // MARK: LocalProcessTerminalViewDelegate
