@@ -20,6 +20,8 @@ Requires the Xcode command line tools and `nvim` (`brew install neovim`).
 ./build.sh --install  # also copies to /Applications
 ```
 
-The icon is drawn in code: `swift scripts/make-icon.swift out.iconset && iconutil -c icns out.iconset -o Resources/AppIcon.icns`.
+The icon is the official Neovim mark on a macOS squircle, rendered by `swift scripts/make-icon.swift out.iconset && iconutil -c icns out.iconset -o Resources/AppIcon.icns`.
+
+Neovim logo by Jason Long, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
 Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
