@@ -1,32 +1,42 @@
+<img src="docs/icon.png" width="128" alt="Neovim.app icon">
+
 # Neovim.app
 
-A tiny native macOS app that runs terminal Neovim (`nvim`) in its own window.
+A minimal native macOS app that runs terminal Neovim in its own window.
 
-- Native window and tabs (⌘N new window, ⌘T new tab), full screen, Dock icon
-- Title bar and margins follow your colorscheme's background
-- Closing a window or quitting runs `:confirm qa`, so unsaved changes are never lost
-- Opening a file (double-click in Finder, Dock drop, `open -a Neovim file.txt`) adds it as a buffer in the
-  current Neovim window; dropping files onto a window opens them in *that* window. Each window's Neovim
-  listens on a private socket (`nvim --listen`) and files are opened with `:drop`.
-- **File → Open…** opens files in a new window
-- ⌘+ / ⌘- / ⌘0 change font size; **View → Font…** picks any font (an installed Nerd Font is used by default)
-- Trackpad scrolling tracks your fingers 1:1, one line at a time. The app sets Neovim's `mousescroll` to
-  `ver:1` after your config loads, and a mouse-wheel notch still scrolls your configured `ver:` amount
-- Option acts as Meta, truecolor, mouse support
+## Features
 
-Uses your login shell to find `nvim`, so your normal `PATH` and config apply.
+- Native windows, tabs, full screen, and a Dock icon.
+- A title bar and margins that match your color scheme.
+- Files opened from Finder, the Dock, or `open -a Neovim` open as buffers in
+  the current window.
+- Smooth trackpad scrolling that tracks your fingers one line at a time.
+- Font controls: Command+Plus, Command+Minus, Command+0, and **View > Font**.
+- Option acts as Meta.
+- Closing a window runs `:confirm qa`, so you don't lose unsaved changes.
 
-## Build
+The app uses your login shell's `PATH` and your existing Neovim config.
 
-Requires the Xcode command line tools and `nvim` (`brew install neovim`).
+## Requirements
+
+- macOS 13 or later
+- Xcode Command Line Tools
+- Neovim (`brew install neovim`)
+
+## Install
 
 ```sh
-./build.sh            # -> build/Neovim.app
-./build.sh --install  # also copies to /Applications and makes it the default for .txt, .md and .lua
+git clone https://github.com/groverburger/nvim-mac.git
+cd nvim-mac
+./build.sh --install
 ```
 
-The icon is the official Neovim mark on a macOS squircle, rendered by `swift scripts/make-icon.swift out.iconset && iconutil -c icns out.iconset -o Resources/AppIcon.icns`.
+This command builds the app, copies it to `/Applications`, and makes it the
+default app for `.txt`, `.md`, and `.lua` files. To build without installing,
+run `./build.sh`; the app is saved to `build/Neovim.app`.
 
-Neovim logo by Jason Long, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+## Credits
 
-Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
+Built with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Neovim logo
+by Jason Long, licensed under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
