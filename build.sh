@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds Neovim.app into ./build. Pass --install to copy it to /Applications and make it
-# the default editor for .txt and .md files.
+# the default editor for .txt, .md and .lua files.
 set -euo pipefail
 cd "${0:A:h}"
 

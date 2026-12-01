@@ -13,19 +13,11 @@ func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
 }
 
 func drawIcon(in ctx: CGContext) {
-    // Apple icon grid: 824pt body centered on a 1024 canvas.
-    let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let radius: CGFloat = 185
+    // 880pt body centered on a 1024 canvas (a bit larger than Apple's 824 grid, since there is no shadow).
+    let body = CGRect(x: 72, y: 72, width: 880, height: 880)
+    let radius: CGFloat = 198
     let shape = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
-
-    // Drop shadow
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: rgb(0x000000, 0.45))
-    ctx.addPath(shape)
-    ctx.setFillColor(rgb(0x14161B))
-    ctx.fillPath()
-    ctx.restoreGState()
 
     // Background gradient
     ctx.saveGState()
@@ -33,21 +25,21 @@ func drawIcon(in ctx: CGContext) {
     ctx.clip()
     let bg = CGGradient(colorsSpace: space, colors: [rgb(0x2A3140), rgb(0x161A22), rgb(0x0E1015)] as CFArray,
                         locations: [0, 0.55, 1])!
-    ctx.drawLinearGradient(bg, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+    ctx.drawLinearGradient(bg, start: CGPoint(x: 512, y: 952), end: CGPoint(x: 512, y: 72), options: [])
 
     // Soft glow behind the mark
     let glow = CGGradient(colorsSpace: space, colors: [rgb(0x3BA4E0, 0.22), rgb(0x3BA4E0, 0)] as CFArray,
                           locations: [0, 1])!
     ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 512, y: 512), startRadius: 0,
-                           endCenter: CGPoint(x: 512, y: 512), endRadius: 420, options: [])
+                           endCenter: CGPoint(x: 512, y: 512), endRadius: 448, options: [])
 
     // Top sheen
     let sheen = CGGradient(colorsSpace: space, colors: [rgb(0xFFFFFF, 0.10), rgb(0xFFFFFF, 0)] as CFArray,
                            locations: [0, 1])!
-    ctx.drawLinearGradient(sheen, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 640), options: [])
+    ctx.drawLinearGradient(sheen, start: CGPoint(x: 512, y: 952), end: CGPoint(x: 512, y: 649), options: [])
 
     // Official Neovim mark, centered
-    let height: CGFloat = 580
+    let height: CGFloat = 620
     let width = height * mark.size.width / mark.size.height
     let rect = CGRect(x: 512 - width / 2, y: 512 - height / 2, width: width, height: height)
     ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 30, color: rgb(0x000000, 0.5))
