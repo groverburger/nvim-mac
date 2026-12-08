@@ -9,7 +9,40 @@ private let defaultForeground = NSColor(srgbRed: 0xE0 / 255, green: 0xE2 / 255, 
 final class NvimTerminalView: LocalProcessTerminalView {
     var onScreenChanged: (() -> Void)?
     var onUserInput: (() -> Void)?
+    /// Called with (rows, columns) when Neovim asks to resize the terminal (`CSI 8 ; rows ; cols t`),
+    /// which it does when 'lines' or 'columns' is set. SwiftTerm itself ignores the request.
+    var onResizeRequest: ((Int, Int) -> Void)?
     private var syncScheduled = false
+
+    override func dataReceived(slice: ArraySlice<UInt8>) {
+        if onResizeRequest != nil { scanForResizeRequests(slice) }
+        super.dataReceived(slice: slice)
+    }
+
+    private func scanForResizeRequests(_ data: ArraySlice<UInt8>) {
+        var i = data.startIndex
+        while let esc = data[i...].firstIndex(of: 0x1B) {
+            i = esc + 1
+            guard data.endIndex - esc > 5, data[esc + 1] == UInt8(ascii: "["), data[esc + 2] == UInt8(ascii: "8"),
+                  data[esc + 3] == UInt8(ascii: ";") else { continue }
+            var numbers = [0], j = esc + 4
+            while j < data.endIndex, j - esc < 16 {
+                let byte = data[j]
+                if byte >= 0x30, byte <= 0x39 {
+                    numbers[numbers.count - 1] = numbers[numbers.count - 1] * 10 + Int(byte - 0x30)
+                } else if byte == UInt8(ascii: ";"), numbers.count == 1 {
+                    numbers.append(0)
+                } else {
+                    break
+                }
+                j += 1
+            }
+            if j < data.endIndex, data[j] == UInt8(ascii: "t"), numbers.count == 2 {
+                let (rows, cols) = (numbers[0], numbers[1])
+                DispatchQueue.main.async { [weak self] in self?.onResizeRequest?(rows, cols) }
+            }
+        }
+    }
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
         super.send(source: source, data: data)
@@ -105,6 +138,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
     vim.o.mousescroll = 'ver:1,hor:' .. (v:match('hor:(%d+)') or '6')
     """
 
+    /// Reports 'guifont' and 'linespace' to the app whenever they are set, including values the
+    /// user's config set before this ran. Sent as a private OSC escape sequence through the TUI.
+    private static let guiSetup = """
+    lua local function send(name) local s = '\\27]\(guiOscCode);' .. name .. '=' .. tostring(vim.o[name]) .. '\\7'; \
+    if vim.api.nvim_ui_send then vim.api.nvim_ui_send(s) else vim.fn.chansend(vim.v.stderr, s) end end; \
+    vim.api.nvim_create_autocmd('OptionSet', { pattern = { 'guifont', 'linespace' }, \
+    callback = function(a) send(a.match) end }); \
+    if vim.o.guifont ~= '' then send('guifont') end; if vim.o.linespace ~= 0 then send('linespace') end
+    """
+    private static let guiOscCode = 7717
+
+    /// The font named by Neovim's 'guifont', overriding the app-wide font in this window.
+    private(set) var guiFont: NSFont?
+    /// Neovim's 'linespace': extra pixels between lines.
+    private var lineSpace = 0
+
     private var chromeColor = defaultBackground
 
     init(files: [URL]) {
@@ -169,6 +218,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         terminal.notifyUpdateChanges = true
         terminal.onScreenChanged = { [weak self] in self?.syncChromeToScreen() }
         terminal.onUserInput = { [weak self] in self?.checkQuitAnswered() }
+        terminal.onResizeRequest = { [weak self] rows, cols in self?.resizeWindow(rows: rows, cols: cols) }
+        terminal.getTerminal().registerOscHandler(code: Self.guiOscCode) { [weak self] data in
+            guard let text = String(bytes: data, encoding: .utf8) else { return }
+            DispatchQueue.main.async { self?.handleGuiOption(text) }
+        }
         // Neovim draws its own scrolling; hide the terminal's scrollback scroller.
         terminal.subviews.compactMap { $0 as? NSScroller }.forEach { $0.isHidden = true }
 
@@ -202,7 +256,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
 
         let script = """
         PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
-        command -v nvim >/dev/null 2>&1 && exec nvim --listen "$NVIMAPP_SOCKET" -c "$NVIMAPP_SCROLL_SETUP" "$@"
+        command -v nvim >/dev/null 2>&1 && exec nvim --listen "$NVIMAPP_SOCKET" -c "$NVIMAPP_SCROLL_SETUP" -c "$NVIMAPP_GUI_SETUP" "$@"
         printf '\\n  Neovim (nvim) was not found on your PATH.\\n\\n  Install it with:  brew install neovim\\n\\n  Press Return to close.'
         read _
         """
@@ -213,6 +267,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         env["TERM_PROGRAM"] = "NvimApp"
         env["NVIMAPP_SOCKET"] = socketPath
         env["NVIMAPP_SCROLL_SETUP"] = Self.scrollSetup
+        env["NVIMAPP_GUI_SETUP"] = Self.guiSetup
         unlink(socketPath)
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         let envList = env.map { "\($0.key)=\($0.value)" }
@@ -311,8 +366,87 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, LocalP
         window.appearance = NSAppearance(named: luminance < 0.5 ? .darkAqua : .aqua)
     }
 
+    // MARK: Fonts
+
     @objc private func fontChanged() {
-        terminal.font = FontSettings.shared.font
+        if guiFont == nil { applyFont() }
+    }
+
+    /// The font this window draws with: 'guifont' if set, otherwise the app-wide font.
+    var currentFont: NSFont { guiFont ?? FontSettings.shared.font }
+
+    private func applyFont() {
+        let font = currentFont
+        if terminal.font != font { terminal.font = font }
+        // 'linespace' is in pixels; the terminal takes a multiplier of the font's natural height.
+        let natural = ceil(font.ascender - font.descender + font.leading)
+        let spacing = natural > 0 ? max(0.5, (natural + CGFloat(lineSpace)) / natural) : 1
+        if abs(terminal.lineSpacing - spacing) > 0.001 { terminal.lineSpacing = spacing }
+    }
+
+    /// Resizes the window to fit `rows` × `cols` cells, keeping its top-left corner, as GUI Vims
+    /// do for `:set lines=… columns=…`. Neovim then picks up the size the window actually got.
+    private func resizeWindow(rows: Int, cols: Int) {
+        guard let window, !window.styleMask.contains(.fullScreen), rows > 0, cols > 0 else { return }
+        let term = terminal.getTerminal()
+        guard term.rows > 0, term.cols > 0, rows != term.rows || cols != term.cols else { return }
+        // The scroller is hidden, so the optimal frame is exactly cols × rows cells.
+        let cells = terminal.getOptimalFrameSize()
+        let dw = CGFloat(cols - term.cols) * cells.width / CGFloat(term.cols)
+        let dh = CGFloat(rows - term.rows) * cells.height / CGFloat(term.rows)
+        var frame = window.frame
+        frame.size.width = max(window.minSize.width, frame.width + dw)
+        frame.size.height = max(window.minSize.height, frame.height + dh)
+        frame.origin.y = window.frame.maxY - frame.height
+        if let visible = window.screen?.visibleFrame {
+            frame.size.width = min(frame.width, visible.width)
+            frame.size.height = min(frame.height, visible.height)
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
+        window.setFrame(frame, display: true)
+    }
+
+    /// Handles `name=value` sent by `guiSetup` when Neovim sets 'guifont' or 'linespace'.
+    private func handleGuiOption(_ text: String) {
+        guard let eq = text.firstIndex(of: "=") else { return }
+        let name = text[..<eq], value = String(text[text.index(after: eq)...])
+        switch name {
+        case "guifont":
+            if value.isEmpty {
+                guiFont = nil
+            } else if value == "*" {
+                // As in gVim, `:set guifont=*` opens the font picker.
+                setGuiFont(currentFont)
+                NSApp.sendAction(#selector(AppDelegate.showFontPanel(_:)), to: nil, from: self)
+                return
+            } else if let font = GuiFont.parse(value, current: currentFont) {
+                guiFont = font
+            } else {
+                let socket = socketPath
+                DispatchQueue.global(qos: .utility).async {
+                    NvimRPC.execLua("vim.notify('E596: Invalid font(s): ' .. ..., vim.log.levels.ERROR)",
+                                    args: [value], socketPath: socket)
+                }
+                return
+            }
+        case "linespace":
+            lineSpace = Int(value) ?? 0
+        default:
+            return
+        }
+        applyFont()
+    }
+
+    /// Changes this window's 'guifont' from the app (Font panel, ⌘+, ⌘-) and tells Neovim, so
+    /// `:set guifont?` shows the font in use.
+    func setGuiFont(_ font: NSFont) {
+        guiFont = font
+        applyFont()
+        let socket = socketPath, value = GuiFont.describe(font)
+        DispatchQueue.global(qos: .utility).async {
+            NvimRPC.execLua("vim.o.guifont = ...", args: [value], socketPath: socket)
+        }
     }
 
     // MARK: Closing

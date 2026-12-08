@@ -12,6 +12,11 @@ A minimal native macOS app that runs terminal Neovim in its own window.
   the current window.
 - Smooth trackpad scrolling that tracks your fingers one line at a time.
 - Font controls: Command+Plus, Command+Minus, Command+0, and **View > Font**.
+- GUI options work as in MacVim and gVim: `set guifont=Menlo:h14`,
+  `set guifont=JetBrains_Mono:h13:b,Menlo` (the first installed font wins),
+  `set guifont=*` to pick a font, `set linespace=4`, and
+  `set lines=40 columns=120` to resize the window. A window with `guifont` set
+  keeps its own font, and the font controls change its `guifont`.
 - Option acts as Meta.
 - Closing a window runs `:confirm qa`, so you don't lose unsaved changes.
 

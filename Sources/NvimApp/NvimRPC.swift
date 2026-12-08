@@ -1,7 +1,7 @@
 import Foundation
 
 /// Minimal client for Neovim's msgpack-RPC API over a Unix socket (`nvim --listen <path>`).
-/// Only what this app needs: asking a running Neovim to open files as buffers.
+/// Only what this app needs: opening files as buffers, reading and setting a few values.
 enum NvimRPC {
     /// Open each file with `:drop` (switches to it if already open, otherwise edits it as a buffer).
     private static let openFilesLua = """
@@ -22,6 +22,17 @@ enum NvimRPC {
             usleep(100_000)
         }
         return false
+    }
+
+    /// Runs Lua code with string arguments (as `...`). Call off the main thread.
+    @discardableResult
+    static func execLua(_ code: String, args: [String], socketPath: String) -> Bool {
+        guard let fd = connect(to: socketPath) else { return false }
+        defer { close(fd) }
+        return request(fd: fd, method: "nvim_exec_lua") { msg in
+            msg.array(2); msg.string(code)
+            msg.array(args.count); args.forEach { msg.string($0) }
+        } != nil
     }
 
     /// Evaluates a Vimscript expression that yields a small integer. Call off the main thread.

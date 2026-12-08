@@ -112,19 +112,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Fonts
 
-    @objc func biggerFont(_ sender: Any?) { FontSettings.shared.adjustSize(by: 1) }
-    @objc func smallerFont(_ sender: Any?) { FontSettings.shared.adjustSize(by: -1) }
-    @objc func resetFontSize(_ sender: Any?) { FontSettings.shared.resetSize() }
+    /// The key editor window, when it has its own font from 'guifont'. Font commands then
+    /// change that window's 'guifont', as in MacVim; otherwise they change the app-wide font.
+    private var guiFontEditor: EditorWindowController? {
+        guard let editor = NSApp.keyWindow?.windowController as? EditorWindowController,
+              !editor.hasExited, editor.guiFont != nil else { return nil }
+        return editor
+    }
+
+    private func changeFontSize(_ size: (CGFloat) -> CGFloat) {
+        if let editor = guiFontEditor {
+            let font = editor.currentFont
+            editor.setGuiFont(NSFontManager.shared.convert(font, toSize: size(font.pointSize)))
+        } else {
+            let font = FontSettings.shared.font
+            FontSettings.shared.font = NSFontManager.shared.convert(font, toSize: size(font.pointSize))
+        }
+    }
+
+    @objc func biggerFont(_ sender: Any?) { changeFontSize { min($0 + 1, FontSettings.maxSize) } }
+    @objc func smallerFont(_ sender: Any?) { changeFontSize { max($0 - 1, FontSettings.minSize) } }
+    @objc func resetFontSize(_ sender: Any?) { changeFontSize { _ in FontSettings.defaultSize } }
 
     @objc func showFontPanel(_ sender: Any?) {
         let manager = NSFontManager.shared
         manager.target = self
-        manager.setSelectedFont(FontSettings.shared.font, isMultiple: false)
+        manager.setSelectedFont(guiFontEditor?.currentFont ?? FontSettings.shared.font, isMultiple: false)
         manager.orderFrontFontPanel(sender)
     }
 
     @objc func changeFont(_ sender: NSFontManager?) {
         guard let sender else { return }
-        FontSettings.shared.font = sender.convert(FontSettings.shared.font)
+        if let editor = guiFontEditor {
+            editor.setGuiFont(sender.convert(editor.currentFont))
+        } else {
+            FontSettings.shared.font = sender.convert(FontSettings.shared.font)
+        }
     }
 }

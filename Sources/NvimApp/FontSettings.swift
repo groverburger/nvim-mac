@@ -10,7 +10,9 @@ final class FontSettings {
     static let shared = FontSettings()
 
     private let defaults = UserDefaults.standard
-    private let defaultSize: CGFloat = 13
+    static let defaultSize: CGFloat = 13
+    static let minSize: CGFloat = 8
+    static let maxSize: CGFloat = 40
 
     private static let preferredFamilies = [
         "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",
@@ -23,7 +25,7 @@ final class FontSettings {
     var font: NSFont {
         get {
             let size = defaults.double(forKey: "FontSize")
-            let pointSize = size > 0 ? CGFloat(size) : defaultSize
+            let pointSize = size > 0 ? CGFloat(size) : Self.defaultSize
             if let name = defaults.string(forKey: "FontName"), let f = NSFont(name: name, size: pointSize) {
                 return f
             }
@@ -39,15 +41,5 @@ final class FontSettings {
             defaults.set(Double(newValue.pointSize), forKey: "FontSize")
             NotificationCenter.default.post(name: .terminalFontChanged, object: nil)
         }
-    }
-
-    func adjustSize(by delta: CGFloat) {
-        let current = font
-        let size = min(max(current.pointSize + delta, 8), 40)
-        font = NSFontManager.shared.convert(current, toSize: size)
-    }
-
-    func resetSize() {
-        font = NSFontManager.shared.convert(font, toSize: defaultSize)
     }
 }
